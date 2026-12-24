@@ -1,0 +1,61 @@
+name: scaffold-ward
+on:
+  push:
+    branches: [scaffold-ward]
+permissions:
+  contents: read
+jobs:
+  scaffold:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      GITHUB_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: aquaproj/aqua-installer@v4.2.1
+        with:
+          aqua_version: v2.66.7
+      - run: |
+          git config user.name ci && git config user.email ci@example.invalid
+          git checkout -B main
+          aqua policy allow || true
+          aqua i -l
+          argd help | head -40
+      - run: argd s whereisdw/ward
+      - if: always()
+        run: |
+          git log --oneline -3; git status --short | head
+          cat pkgs/whereisdw/ward/registry.yaml pkgs/whereisdw/ward/pkg.yaml
+          mkdir -p /tmp/out && cp -r pkgs/whereisdw/ward /tmp/out/ && cp registry.yaml /tmp/out/root-registry.yaml
+          git diff HEAD~1 -- registry.yaml > /tmp/out/root.diff || true
+          git log -1 --format=%B > /tmp/out/message.txt
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ward
+          path: /tmp/out
+  mac:
+    needs: scaffold
+    runs-on: macos-latest
+    timeout-minutes: 15
+    env:
+      GITHUB_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: ward
+          path: t
+      - uses: aquaproj/aqua-installer@v4.2.1
+        with:
+          aqua_version: v2.66.7
+      - run: |
+          cd t
+          printf 'registries:\n  - name: local\n    type: local\n    path: ward/registry.yaml\npackages:\n  - name: whereisdw/ward@v0.1.66\n    registry: local\n' > aqua.yaml
+          printf 'registries:\n  - name: local\n    type: local\n    path: ward/registry.yaml\npackages:\n  - registry: local\n' > aqua-policy.yaml
+          export AQUA_POLICY_CONFIG=$PWD/aqua-policy.yaml
+          aqua i
+          ward --version
+          ward audit --days 7
